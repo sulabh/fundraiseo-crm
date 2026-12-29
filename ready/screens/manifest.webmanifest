@@ -1,0 +1,2 @@
+{ "name": "FundRaiseo CRM", "short_name": "FundRaiseo", "start_url": "/", "scope": "/", "display": "standalone", "background_color": "#EAEAEF", "theme_color": "#560591",
+  "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }, { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" }, { "src": "/icon-full.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }] }

@@ -1,0 +1,7 @@
+// A very small PDF maker: a few pages with a title, a line, and the reader's name on every page. Used by the practice papers.
+export function smallPdf(pages: [string, string][], mark: string): Buffer {
+  const esc = (s: string) => s.replace(/₹/g, 'Rs ').replace(/·/g, '-').replace(/[^\x20-\x7e]/g, '?').replace(/[\\()]/g, '\\$&'), out: string[] = ['<< /Type /Catalog /Pages 2 0 R >>', `<< /Type /Pages /Count ${pages.length} /Kids [${pages.map((_, i) => `${4 + i * 2} 0 R`).join(' ')}] >>`, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'];
+  for (const [i, [title, text]] of pages.entries()) { const s = `BT /F1 30 Tf 60 340 Td (${esc(title)}) Tj ET BT /F1 16 Tf 60 300 Td (${esc(text)}) Tj ET 0.75 g BT /F1 22 Tf 0.94 0.34 -0.34 0.94 150 120 Tm (${esc(mark)}) Tj ET 0 g BT /F1 9 Tf 60 30 Td (${esc(mark)}) Tj ET`; out.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 720 405] /Resources << /Font << /F1 3 0 R >> >> /Contents ${5 + i * 2} 0 R >>`, `<< /Length ${s.length} >>\nstream\n${s}\nendstream`); }
+  let pdf = '%PDF-1.4\n'; const at = out.map((o, i) => { const p = pdf.length; pdf += `${i + 1} 0 obj\n${o}\nendobj\n`; return p; }), x = pdf.length;
+  return Buffer.from(`${pdf}xref\n0 ${out.length + 1}\n0000000000 65535 f \n${at.map((p) => String(p).padStart(10, '0') + ' 00000 n \n').join('')}trailer << /Size ${out.length + 1} /Root 1 0 R >>\nstartxref\n${x}\n%%EOF`, 'latin1');
+}

@@ -1,0 +1,36 @@
+# Single-server starter stack for CTO deployment (1 app instance + PostgreSQL 18)
+services:
+  db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: fundraiseo_crm
+      POSTGRES_USER: crm_owner
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U crm_owner -d fundraiseo_crm"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    # Database is intentionally NOT exposed to the public internet.
+
+  crm:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      PORT: 4180
+      DATABASE_URL: postgres://crm_owner:${POSTGRES_PASSWORD}@db:5432/fundraiseo_crm
+    ports:
+      - "127.0.0.1:4180:4180" # Put Nginx / Caddy / Cloudflare Tunnel in front for HTTPS
+
+volumes:
+  pgdata:

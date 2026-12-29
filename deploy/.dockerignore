@@ -1,0 +1,11 @@
+node_modules
+local-data
+.git
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+tests
+*.command
+deploy
