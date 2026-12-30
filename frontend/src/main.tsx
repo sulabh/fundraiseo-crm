@@ -2,8 +2,6 @@ import { StrictMode, useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import '@fontsource-variable/montserrat/wght.css';
 import '@fontsource-variable/montserrat/wght-italic.css';
-import '@fontsource-variable/roboto/wght.css';
-import '@fontsource-variable/roboto/wght-italic.css';
 import './look.css';
 import { ask, go, place, usePath } from './lib.ts';
 import { HereBar } from './Here.tsx';
@@ -27,7 +25,7 @@ function App() {
   }, []);
   useEffect(() => { void refresh(); const on = () => { void refresh(); }; window.addEventListener('signed-out', on); return () => window.removeEventListener('signed-out', on); }, [refresh]);
   const inside = hello?.stage === 'in';
-  useEffect(() => { if (hello && !inside) document.documentElement.dataset.night = 'false'; }, [hello, inside]);
+  useEffect(() => { if (hello && !inside) document.documentElement.dataset.night = localStorage.getItem('fr_night') === 'true' ? 'true' : 'false'; }, [hello, inside]);
   if (down) return <div className="app"><div className="backdrop" aria-hidden><div /></div><Offline again={refresh} /></div>;
   if (!hello) return <main className="wait full">One moment…</main>;
   const leave = async (id: number, sure = false) => { // today's list leaves the phone; calls that were not sent are asked about first

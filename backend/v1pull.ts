@@ -6,7 +6,21 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'n
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { bringIn, type Reading } from './reading.ts';
-import { at, Stop, type House } from './house.ts';
+import { at, keep, setting, Stop, type House } from './house.ts';
+import { cleanEmail, cleanPhone } from '../shared/door.ts';
+
+export type V1PullState = { disabled: boolean; disabledAt: string | null; disabledBy: string | null; retiredOnce: boolean };
+const DEFAULT_V1_STATE: V1PullState = { disabled: false, disabledAt: null, disabledBy: null, retiredOnce: false };
+
+export const getV1PullState = (h: House) => setting<V1PullState>(h.db.q, 'v1_pull_state', DEFAULT_V1_STATE);
+export async function setV1PullState(h: House, disabled: boolean, byName: string): Promise<V1PullState> {
+  const prev = await getV1PullState(h);
+  const next: V1PullState = disabled
+    ? { disabled: true, disabledAt: at(h.now()), disabledBy: byName, retiredOnce: true }
+    : { disabled: false, disabledAt: null, disabledBy: null, retiredOnce: prev.retiredOnce || true };
+  await keep(h, h.db.q, 'v1_pull_state', next);
+  return next;
+}
 
 const MASTER_TABS = [
   'Leads',
@@ -148,7 +162,75 @@ async function restoreV2Duplicates(h: House, saved: { twins: SavedTwin[]; known:
   return restored;
 }
 
+async function addMissingV1Leads(h: House, master: Record<string, [number, ...string[]][]>, readAt: string) {
+  const rows = master['Leads'] ?? [];
+  if (rows.length <= 1) return { total: 0, added: 0, skipped: 0 };
+  const heads = rows[0]!.slice(1).map((x) => String(x).trim());
+  const col = (name: string) => heads.findIndex((x) => x.toLowerCase() === name.toLowerCase());
+  const idx = {
+    code: col('Lead ID'),
+    source: col('Source'),
+    name: col('Name'),
+    company: col('Company'),
+    email: col('Email'),
+    phone: col('Phone'),
+    date: col('Date received / added'),
+    remark: col('Latest remark (type here after each call)'),
+  };
+  const norm = (s: string) => cleanPhone(s) ?? s.replace(/\D/g, '').slice(-10);
+  const codes = new Set<string>(), emails = new Set<string>(), phones = new Set<string>();
+  const existing = await h.db.q('select code, email, phone from leads');
+  for (const x of existing) {
+    if (x.code) codes.add(String(x.code).trim());
+    if (x.email) emails.add(cleanEmail(String(x.email)));
+    if (x.phone) phones.add(norm(String(x.phone)));
+  }
+  const known = await h.db.q('select kind, value from also_known');
+  for (const k of known) {
+    if (!k.value) continue;
+    if (k.kind === 'email') emails.add(cleanEmail(String(k.value)));
+    if (k.kind === 'phone') phones.add(norm(String(k.value)));
+  }
+  let total = 0, added = 0, skipped = 0;
+  await h.db.tx(async (q) => {
+    for (let i = 1; i < rows.length; i++) {
+      const cells = rows[i]!.slice(1);
+      const get = (k: number) => (k >= 0 ? String(cells[k] ?? '').trim() : '');
+      const code = get(idx.code);
+      if (!code) continue;
+      total++;
+      const rawEmail = get(idx.email), rawPhone = get(idx.phone);
+      const email = rawEmail ? cleanEmail(rawEmail) : null;
+      const phone = rawPhone ? cleanPhone(rawPhone) : null;
+      const phoneKey = rawPhone ? norm(rawPhone) : '';
+      if (codes.has(code) || (email && emails.has(email)) || (phoneKey && phones.has(phoneKey))) {
+        skipped++;
+        continue;
+      }
+      const parsedDate = Date.parse(get(idx.date));
+      const regAt = Number.isNaN(parsedDate) ? readAt : new Date(parsedDate).toISOString();
+      const name = get(idx.name) || get(idx.company) || code;
+      const source = get(idx.source) || 'sheet';
+      await q(
+        `insert into leads (code, name, company, email, phone, phone_raw, source, about, status, registered_at, added_at)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,'open',$9,$10)`,
+        [code, name, get(idx.company), email, phone, rawPhone, source, get(idx.remark), regAt, readAt],
+      );
+      codes.add(code);
+      if (email) emails.add(email);
+      if (phoneKey) phones.add(phoneKey);
+      added++;
+    }
+  });
+  return { total, added, skipped };
+}
+
 export async function pullV1Sheet(h: House) {
+  const state = await getV1PullState(h);
+  if (state.disabled) {
+    const since = state.disabledAt ? new Date(state.disabledAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' }) : 'earlier';
+    throw new Stop(409, `V1 Sheet pull is disabled since ${since} IST. Enable it first if you need to check for missing leads.`);
+  }
   const keyPath = h.env.GOOGLE_KEY_FILE || join(homedir(), 'FundRaiseo-CRM-Data', 'google-reader-key.json');
   const masterId = h.env.MASTER_SHEET_ID || '1yBfWY5habAK5kItxAU2drQci7IlY8g1qb3xpKoyXM1A';
   const formsId = h.env.FORMS_SHEET_ID || '';
@@ -171,7 +253,6 @@ export async function pullV1Sheet(h: House) {
     throw new Stop(409, 'No Forms Sheet ID or backup snapshot found.');
   }
 
-  const savedDupes = await snapshotV2Duplicates(h);
   const readAt = at(h.now());
   const reading: Reading = { kind: 'fundraiseo-reading', readAt, books: { Master: master, Forms: forms } };
   mkdirSync(backupDir, { recursive: true });
@@ -179,11 +260,18 @@ export async function pullV1Sheet(h: House) {
   writeFileSync(backupFile, JSON.stringify(reading), { mode: 0o600 });
   chmodSync(backupFile, 0o600);
 
+  if (state.retiredOnce) {
+    const m = await addMissingV1Leads(h, master, readAt);
+    await h.db.q("insert into sync_runs (source, at, got, fresh, known, ok, error) values ('sheet',$1,$2,$3,$4,true,'')", [readAt, m.total, m.added, m.skipped]);
+    return { ok: true, mode: 'add-only' as const, readAt, leads: m.added, skipped: m.skipped, total: m.total, calls: 0, kept: 0 };
+  }
+
+  const savedDupes = await snapshotV2Duplicates(h);
   const r = await bringIn(h, reading);
   const kept = await restoreV2Duplicates(h, savedDupes);
-  await h.db.q('insert into readings (read_at, in_at, counts) values ($1,$1,$2)', [readAt, JSON.stringify(r.counts)]);
+  await h.db.q('insert into readings (read_at, in_at, counts) values ($1,$1,$2)', [readAt, JSON.stringify({ counts: r.counts, look: r.look ?? [] })]);
   const leadsCount = Math.max(0, (master['Leads']?.length ?? 1) - 1);
   const callsCount = Math.max(0, (master['Call Log']?.length ?? 1) - 1);
   await h.db.q("insert into sync_runs (source, at, got, fresh, known, ok, error) values ('sheet',$1,$2,$2,0,true,'')", [readAt, leadsCount]);
-  return { ok: true, readAt, leads: leadsCount, calls: callsCount, kept, counts: r.counts };
+  return { ok: true, mode: 'full' as const, readAt, leads: leadsCount, skipped: 0, total: leadsCount, calls: callsCount, kept, counts: r.counts };
 }

@@ -151,8 +151,18 @@ export function syncs(app: FastifyInstance, h: House) {
     me(req, 'admin'); const rows = new Map((await q('select * from syncs')).map((s) => [s.source, s]));
     const [w] = await q('select count(*)::int as n, min(at) as at from sheet_wait'), [m] = await q("select count(*)::int as n from mails where india_day(created_at) = india_day($1::timestamptz)", [at(h.now())]);
     const line = (source: string, how: string, x: Row = {}) => { const s = rows.get(source), pipe = PIPES[source], on = h.practice || (pipe ? ready(h, pipe) : true); return { source, name: NAMES[source], how, state: !on ? 'off' : s?.state ?? 'good', error: s?.error ?? '', lastOk: s?.last_ok_at ?? null, ...x }; };
-    return { list: [line('linkedin', 'Every 15 minutes', { connect: true }), line('meta', 'At once, and a safety check every 15 minutes'), line('platform', 'Every hour'), line('website', 'At once', { state: h.practice || h.env.WEBSITE_SECRET ? 'good' : 'off' }), line('sheet', w!.n ? `${w!.n} changes on the way` : 'A few seconds behind', { state: h.practice || h.env.SHEET_ID ? rows.get('sheet')?.state ?? 'good' : 'off' }), line('letters', `${m!.n} letters today`, { state: h.practice || h.env.BREVO_KEY ? rows.get('letters')?.state ?? 'good' : 'off' })],
-      runs: await q('select id, source, at, got, fresh, known, ok, error from sync_runs order by id desc limit 40'), waiting: (await q("select count(*)::int as n from intake where status = 'waiting'"))[0]!.n };
+    const list = [line('linkedin', 'Every 15 minutes', { connect: true }), line('meta', 'At once, and a safety check every 15 minutes'), line('platform', 'Every hour'), line('website', 'At once', { state: h.practice || h.env.WEBSITE_SECRET ? 'good' : 'off' }), line('sheet', w!.n ? `${w!.n} changes on the way` : 'A few seconds behind', { state: h.practice || h.env.SHEET_ID ? rows.get('sheet')?.state ?? 'good' : 'off' }), line('letters', `${m!.n} letters today`, { state: h.practice || h.env.BREVO_KEY ? rows.get('letters')?.state ?? 'good' : 'off' })];
+    const { getV1PullState } = await import('./v1pull.ts');
+    return { list, runs: await q('select id, source, at, got, fresh, known, ok, error from sync_runs order by id desc limit 40'), waiting: (await q("select count(*)::int as n from intake where status = 'waiting'"))[0]!.n, v1Pull: await getV1PullState(h) };
+  });
+  app.post('/api/syncs/v1-sheet/toggle', { config: { rateLimit: { max: 20, timeWindow: 10 * MINUTE } } }, async (req) => {
+    const p = me(req, 'admin');
+    if (h.practice) throw new Stop(409, 'V1 Sheet pull works on real data only.');
+    const disabled = !!(req.body as { disabled?: boolean } | null)?.disabled;
+    const { setV1PullState } = await import('./v1pull.ts');
+    const state = await setV1PullState(h, disabled, p.name);
+    await note(h, q, req, p, disabled ? 'Disabled V1 Sheet pull' : 'Re-enabled V1 Sheet pull (add-only mode)', false, 'change');
+    return state;
   });
   app.post('/api/syncs/v1-sheet/pull', { config: { rateLimit: { max: 10, timeWindow: 10 * MINUTE } } }, async (req) => {
     const p = me(req, 'admin');
@@ -160,7 +170,7 @@ export function syncs(app: FastifyInstance, h: House) {
     const { pullV1Sheet } = await import('./v1pull.ts');
     try {
       const r = await pullV1Sheet(h);
-      await note(h, q, req, p, `Pulled V1 Sheet (${r.leads} leads, ${r.calls} calls)`, false, 'change');
+      await note(h, q, req, p, r.mode === 'add-only' ? `Checked V1 Sheet (add-only: +${r.leads} missing, ${r.skipped} skipped)` : `Pulled V1 Sheet (${r.leads} leads, ${r.calls} calls)`, false, 'change');
       return r;
     } catch (e) {
       if (e instanceof Stop) throw e;

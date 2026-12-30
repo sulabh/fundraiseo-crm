@@ -61,12 +61,67 @@ function Freeze({ on, close, reload }: { on: boolean; close: () => void; reload:
     <div className="row center"><Btn busy={busy} onClick={() => run(async () => { await ask('/api/freeze', { on: !on }); await reload(); close(); })}>{on ? 'Unfreeze' : 'Freeze'}</Btn><Btn kind="white" onClick={close}>Not now</Btn></div></div></PopUp>;
 }
 
+type V1PullState = { disabled: boolean; disabledAt: string | null; disabledBy: string | null; retiredOnce: boolean };
+function formatIst(iso: string | null) {
+  if (!iso) return 'earlier';
+  return new Date(iso).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' }) + ' IST';
+}
 export function Syncs({ me, reload }: { me: Me; reload: () => Promise<void> }) {
-  const { data, bad } = useData<{ list: Pipe[]; runs: { id: number; source: string; at: string; got: number; fresh: number; known: number; ok: boolean; error: string }[]; waiting: number }>('/api/syncs'), [busyOn, setOn] = useState(''), [ice, setIce] = useState(false), work = useWork();
+  const { data, bad } = useData<{ list: Pipe[]; runs: { id: number; source: string; at: string; got: number; fresh: number; known: number; ok: boolean; error: string }[]; waiting: number; v1Pull?: V1PullState }>('/api/syncs');
+  const [busyOn, setOn] = useState(''), [ice, setIce] = useState(false), [v1Menu, setV1Menu] = useState(false), [askEnable, setAskEnable] = useState(false), work = useWork();
   if (!data) return <Wait bad={bad} />;
+  const v1 = data.v1Pull ?? { disabled: false, disabledAt: null, disabledBy: null, retiredOnce: false };
   const press = (p: Pipe) => { setOn(p.source); void work.run(async () => { const again = p.connect && p.state === 'broken'; const r = await ask(`/api/syncs/${p.source}/${again ? 'connect' : 'run'}`, {}); if (r.go) { location.href = r.go; return; } toast(again ? 'Connected. The missed leads are coming in.' : `${p.name}: looked just now.`); changed(); }); };
-  const pullV1 = () => { setOn('v1-pull'); void work.run(async () => { const r = await ask<{ leads: number; calls: number; kept?: number }>('/api/syncs/v1-sheet/pull', {}); toast(`Pulled V1 Sheet: ${r.leads} leads, ${r.calls} calls${r.kept ? ` · kept ${r.kept} duplicate merges` : ''}.`); changed(); await reload(); }); };
-  return <><Head title="Syncs" sub="Is every pipe open? Red needs you."><Btn kind="main" busy={work.busy && busyOn === 'v1-pull'} onClick={pullV1}><Icon n="refresh-cw" s={15} />Pull V1 Sheet</Btn><Btn kind="white" onClick={() => setIce(true)}><Icon n="snowflake" s={15} />{me.frozen.on ? 'Unfreeze' : 'Freeze'}</Btn></Head>{ice ? <Freeze on={me.frozen.on} close={() => setIce(false)} reload={reload} /> : null}<Bad e={work.bad} />{data.waiting ? <Say tone="A" icon="hourglass">{data.waiting} new {data.waiting === 1 ? 'lead waits' : 'leads wait'} at the door.</Say> : null}
+  const pullV1 = () => {
+    setV1Menu(false); setOn('v1-pull');
+    void work.run(async () => {
+      const r = await ask<{ mode?: 'full' | 'add-only'; leads: number; calls: number; skipped?: number; total?: number; kept?: number }>('/api/syncs/v1-sheet/pull', {});
+      toast(r.mode === 'add-only'
+        ? `Checked ${r.total ?? 0} V1 rows: added ${r.leads} missing, skipped ${r.skipped ?? 0} existing.`
+        : `Pulled V1 Sheet: ${r.leads} leads, ${r.calls} calls${r.kept ? ` · kept ${r.kept} duplicate merges` : ''}.`);
+      changed(); await reload();
+    });
+  };
+  const toggleV1 = (disabled: boolean) => {
+    setV1Menu(false); setAskEnable(false); setOn('v1-toggle');
+    void work.run(async () => {
+      await ask('/api/syncs/v1-sheet/toggle', { disabled });
+      toast(disabled ? 'V1 Sheet pull disabled.' : 'V1 Sheet pull enabled (add-only mode — skips duplicates).');
+      changed();
+    });
+  };
+  return <><Head title="Syncs" sub="Is every pipe open? Red needs you.">
+    <div className="v1-dd">
+      <Btn kind={v1.disabled ? 'white' : 'main'} busy={work.busy && (busyOn === 'v1-pull' || busyOn === 'v1-toggle')} onClick={() => setV1Menu((x) => !x)}>
+        <Icon n={v1.disabled ? 'ban' : 'sheet'} s={15} />V1 Sheet<Icon n="chevron-down" s={14} />
+      </Btn>
+      {v1Menu ? <>
+        <button type="button" className="away" aria-label="Close V1 menu" onClick={() => setV1Menu(false)} />
+        <div className="v1-menu card" role="menu">
+          <button type="button" role="menuitem" disabled={v1.disabled || work.busy} onClick={pullV1}>
+            <Icon n="refresh-cw" s={15} />
+            <span><b>Pull V1 Sheet</b><small>{v1.disabled ? 'Disabled right now' : v1.retiredOnce ? 'Add missing leads only (no duplicates)' : 'Read latest from V1 Sheet'}</small></span>
+          </button>
+          <button type="button" role="menuitem" className={v1.disabled ? '' : 'warn'} disabled={work.busy} onClick={() => { if (v1.disabled) { setV1Menu(false); setAskEnable(true); } else toggleV1(true); }}>
+            <Icon n={v1.disabled ? 'circle-check' : 'ban'} s={15} />
+            <span><b>{v1.disabled ? 'Enable V1 Pull' : 'Disable V1 Pull'}</b><small>{v1.disabled ? `Disabled since ${formatIst(v1.disabledAt)}` : 'Stop pulls when live APIs take over'}</small></span>
+          </button>
+        </div>
+      </> : null}
+    </div>
+    <Btn kind="white" onClick={() => setIce(true)}><Icon n="snowflake" s={15} />{me.frozen.on ? 'Unfreeze' : 'Freeze'}</Btn></Head>
+    {ice ? <Freeze on={me.frozen.on} close={() => setIce(false)} reload={reload} /> : null}
+    {askEnable ? <PopUp close={() => setAskEnable(false)} label="Enable V1 Sheet pull?"><div className="mid">
+      <Icon n="alert-triangle" s={46} w={1.7} c="gold" />
+      <h2><Accent t="Enable V1 Sheet pull?" /></h2>
+      <p className="sub">This pull has been disabled since <b>{formatIst(v1.disabledAt)}</b>{v1.disabledBy ? ` (by ${v1.disabledBy})` : ''}.</p>
+      <p className="sub">If you enable it, it will <b>NOT replace your database</b> — it only checks for missing leads and skips all duplicates.</p>
+      <Bad e={work.bad} />
+      <div className="row center"><Btn busy={work.busy && busyOn === 'v1-toggle'} onClick={() => toggleV1(false)}>Yes, enable it</Btn><Btn kind="white" onClick={() => setAskEnable(false)}>Cancel</Btn></div>
+    </div></PopUp> : null}
+    <Bad e={work.bad} />
+    {v1.disabled ? <Say tone="A" icon="ban">V1 Sheet pull is disabled since {formatIst(v1.disabledAt)}{v1.disabledBy ? ` (by ${v1.disabledBy})` : ''}. Future runs only add missing leads and skip duplicates.</Say> : null}
+    {data.waiting ? <Say tone="A" icon="hourglass">{data.waiting} new {data.waiting === 1 ? 'lead waits' : 'leads wait'} at the door.</Say> : null}
     <div className="pipes">{data.list.map((p) => <div key={p.source} className={'card pipe ' + p.state}><span className="lamp" aria-hidden /><div className="grow"><b>{p.name}</b><small>{p.state === 'broken' ? p.error || 'Not connected' : p.state === 'off' ? 'Not set up yet' : p.how}</small><small className="mut">{p.lastOk ? `Last time good: ${lc(when(p.lastOk))}` : ''}</small></div><Btn small kind={p.state === 'broken' ? 'red' : 'white'} off={p.state === 'off'} busy={work.busy && busyOn === p.source} onClick={() => press(p)}>{p.connect && p.state === 'broken' ? 'Connect again' : 'Run now'}</Btn></div>)}</div>
     <h2 className="mini">What came in</h2>
     <Table head={['When', 'From', 'Read', 'New', 'Known already', 'Status']} rows={data.runs.slice(0, 15).map((r) => ({ key: r.id, cells: [when(r.at), <b>{data.list.find((p) => p.source === r.source)?.name ?? r.source}</b>, r.ok ? r.got : '-', r.ok ? r.fresh : '-', r.ok ? r.known : '-', <Pill tone={r.ok ? 'G' : 'R'}>{r.ok ? 'Good' : 'Did not work'}</Pill>] }))} />

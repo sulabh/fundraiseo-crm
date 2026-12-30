@@ -12,6 +12,8 @@ export type Seat = { person: Person; stage: 'code' | 'phone' | 'pin' | 'set-pin'
 declare module 'fastify' { interface FastifyRequest { seat: Seat | null } }
 
 const names = (h: House) => (h.practice ? { session: 'fr_in', computer: 'fr_computer' } : h.local ? { session: 'fr_real_in', computer: 'fr_real_computer' } : { session: '__Host-fr_in', computer: '__Host-fr_computer' });
+// Daily email + password resets every morning at 6:00 AM IST (not midnight).
+const loginDay = (ms: number) => indiaDay(ms - 6 * 60 * MINUTE);
 const cookie = (h: House, ms: number) => ({ path: '/', httpOnly: true, sameSite: 'strict' as const, secure: !h.local, maxAge: Math.floor(ms / 1000) });
 const PERSON = 'id, name, email, phone, status, jobs, papers, night, password_hash, pin_hash, phone_key, phone_key_new, created_at, last_in_at';
 
@@ -22,19 +24,19 @@ export const getPerson = async (q: Q, id: number) => (await q<Person>(`select ${
 export async function whoIs(h: House, req: FastifyRequest): Promise<Seat | null> {
   const token = req.cookies[names(h).session];
   if (!token) return null;
-  const f = L.fingerprint(token), now = h.now(), today = indiaDay(now);
+  const f = L.fingerprint(token), now = h.now(), today = loginDay(now);
   const [s] = await h.db.q('select person_id, stage, last_used_at, password_day from sessions where fingerprint = $1 and expires_at > $2', [f, at(now)]);
   if (!s) return null;
   const person = await getPerson(h.db.q, s.person_id);
   if (!person || person.status === 'stopped') return null;
-  // Daily email + password check: if the IST calendar day changed, require email + password again.
+  // Daily email + password check: if a new login day started (6:00 AM IST), require email + password again.
   if ((s.stage === 'in' || s.stage === 'pin' || s.stage === 'set-pin') && (!s.password_day || s.password_day !== today)) {
     await h.db.q('delete from sessions where fingerprint = $1', [f]);
     return null;
   }
   const path = req.url.split('?')[0] ?? '';
   const passive = path === '/api/me' || path === '/api/hello' || path === '/api/pin/lock' || path === '/api/sign-out';
-  // Enforce the 2-minute inactivity lock on the server (refreshing cannot bypass it).
+  // Enforce the 5-minute inactivity lock on the server (refreshing cannot bypass it).
   if (s.stage === 'in' && now - s.last_used_at.getTime() > DOOR.pinLockAfter) {
     if (person.pin_hash) {
       await h.db.q("update sessions set stage = 'pin' where fingerprint = $1", [f]);
@@ -52,7 +54,7 @@ export async function whoIs(h: House, req: FastifyRequest): Promise<Seat | null>
 export async function startSession(h: House, q: Q, req: FastifyRequest, reply: FastifyReply, id: number, stage: Seat['stage'], passwordDay?: string) {
   if (req.seat) await q('delete from sessions where fingerprint = $1', [req.seat.session]); // always a fresh key
   const token = L.newToken(), life = stage === 'in' || stage === 'pin' || stage === 'set-pin' ? DOOR.longestSignIn : DOOR.halfWay, now = h.now();
-  const day = passwordDay ?? (stage === 'in' || stage === 'pin' || stage === 'set-pin' ? indiaDay(now) : null);
+  const day = passwordDay ?? (stage === 'in' || stage === 'pin' || stage === 'set-pin' ? loginDay(now) : null);
   await q('delete from sessions where expires_at < $1', [at(now)]);
   await q('insert into sessions (fingerprint, person_id, stage, computer, created_at, last_used_at, expires_at, password_day) values ($1,$2,$3,$4,$5,$5,$6,$7)',
     [L.fingerprint(token), id, stage, computerName(req), at(now), at(now + life), day]);
@@ -166,7 +168,7 @@ export function door(app: FastifyInstance, h: House) {
     const p = await findPerson(h.db.q, email);
     const ok = p?.password_hash && p.status !== 'stopped' ? await L.samePassword(password, p.password_hash) : await L.pretendCheck(password);
     if (!p || !ok) throw (await wrongTry(h, req, email, p, 'Wrong password')) ?? new Stop(401, 'That password is not right. Try again.');
-    const day = indiaDay(h.now());
+    const day = loginDay(h.now());
     if (!p.pin_hash) {
       await startSession(h, h.db.q, req, reply, p.id, 'set-pin', day);
       await h.db.q('delete from wrong_tries where email = $1', [p.email]);
@@ -296,7 +298,7 @@ export function door(app: FastifyInstance, h: House) {
       await q('delete from computers where person_id = $1', [p.id]);
       await q('delete from wrong_tries where email = $1', [p.email]);
       await note(h, q, req, p, kind === 'open' ? 'Picked a first password' : 'Picked a new password');
-      if (kind === 'open' && !p.pin_hash) { await startSession(h, q, req, reply, p.id, 'set-pin', indiaDay(h.now())); return { stage: 'set-pin' }; }
+      if (kind === 'open' && !p.pin_hash) { await startSession(h, q, req, reply, p.id, 'set-pin', loginDay(h.now())); return { stage: 'set-pin' }; }
       await post(h, q, p.email, 'changed', { title: 'Your password was changed', hello: `Hello ${p.name}!`, lines: ['Your password is new now.', 'It was not you? Tell the Admin at once.'] });
       return { stage: 'sign-in' };
     });

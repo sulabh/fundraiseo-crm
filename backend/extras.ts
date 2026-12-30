@@ -99,7 +99,15 @@ export async function wipe(q: Q, id: number) {
 
 export type Check = { ok: boolean; title: string; text: string; page?: string };
 /** The last reading of the Google Sheet: the count list, and where the lines are that want a look. */
-async function lastReading(q: Q) { const [r] = await q('select read_at as "readAt", in_at as "inAt", counts from readings order by id desc limit 1'); if (!r) return null; const codes = (r.counts.look as Row[]).flatMap((x) => x.codes as string[]).flatMap((c) => c.match(/\d{8}[A-Z]+\d+/g) ?? []); return { ...r, ids: Object.fromEntries((await q('select k.code, coalesce(l.joined_into, l.id) as id from lead_codes k join leads l on l.id = k.lead_id where k.code = any($1)', [codes])).map((x) => [x.code, x.id])) }; }
+async function lastReading(q: Q) {
+  const [r] = await q('select read_at as "readAt", in_at as "inAt", counts from readings order by id desc limit 1');
+  if (!r) return null;
+  const counts = Array.isArray(r.counts) ? { counts: r.counts, look: [] } : (r.counts ?? { counts: [], look: [] });
+  const look = Array.isArray(counts.look) ? (counts.look as Row[]) : [];
+  const codes = look.flatMap((x) => (Array.isArray(x.codes) ? (x.codes as string[]) : [])).flatMap((c) => String(c).match(/\d{8}[A-Z]+\d+/g) ?? []);
+  const ids = codes.length ? Object.fromEntries((await q('select k.code, coalesce(l.joined_into, l.id) as id from lead_codes k join leads l on l.id = k.lead_id where k.code = any($1)', [codes])).map((x) => [x.code, x.id])) : {};
+  return { ...r, counts: { counts: Array.isArray(counts.counts) ? counts.counts : [], look }, ids };
+}
 /** The doctor for our lists. It fixes what it can count again, and shows the rest. */
 export async function checkHealth(h: House): Promise<{ at: string; results: Check[] }> {
   const q = h.db.q, one = async (s: string, p: unknown[] = []) => (await q(s, p))[0]!, out: Check[] = [], add = (ok: boolean, title: string, good: string, bad = good, page?: string) => out.push({ ok, title, text: ok ? good : bad, ...(ok || !page ? {} : { page }) });

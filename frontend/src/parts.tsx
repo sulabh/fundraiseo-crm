@@ -1,14 +1,14 @@
 // The building blocks of every screen.
 import { useId, useState, type ReactNode, type InputHTMLAttributes } from 'react';
 import {
-  ArrowRight, Ban, Bell, Briefcase, CalendarDays, Check, ChevronRight, Circle, CircleCheck, CircleDashed, CircleX, Copy, Crown, DoorOpen, Footprints, HandHeart, HeartPulse,
+  ArrowRight, Ban, Bell, Briefcase, CalendarDays, Check, ChevronDown, ChevronRight, Circle, CircleCheck, CircleDashed, CircleX, Copy, Crown, DoorOpen, Footprints, HandHeart, HeartPulse,
   History, Hourglass, Inbox, KeyRound, LayoutDashboard, List, Lock, LockOpen, LogOut, Mail, MailOpen, Megaphone, Menu, MessageCircle, Moon, NotebookPen, PartyPopper, Phone, PhoneCall, Pin,
   Presentation, RefreshCw, Search, Send, ShieldCheck, Shuffle, SlidersHorizontal, Smartphone, Snowflake, Star, Sun, Table2, Users, Wrench, X, type LucideIcon,
   Plus, Pencil, Undo2, Video, Lightbulb, ArrowUp, ArchiveRestore, Gift, Download, Upload, FileText, FolderOpen, MapPin, Trash2, Scale, Palmtree, BatteryFull, Unplug, Globe, Rocket, Sheet, Eraser, Minus, Clock, UserPlus, UserCheck, ListChecks, Activity, WifiOff, ChevronLeft, Eye, UserX, Banknote, Target, Flag, Flame,
 } from 'lucide-react';
 
 const ICONS: Record<string, LucideIcon> = {
-  'arrow-right': ArrowRight, ban: Ban, bell: Bell, briefcase: Briefcase, 'calendar-days': CalendarDays, check: Check, 'chevron-right': ChevronRight, circle: Circle, 'circle-check': CircleCheck,
+  'arrow-right': ArrowRight, ban: Ban, bell: Bell, briefcase: Briefcase, 'calendar-days': CalendarDays, check: Check, 'chevron-down': ChevronDown, 'chevron-right': ChevronRight, circle: Circle, 'circle-check': CircleCheck,
   'circle-dashed': CircleDashed, 'circle-x': CircleX, copy: Copy, crown: Crown, 'door-open': DoorOpen, footprints: Footprints, 'hand-heart': HandHeart, 'heart-pulse': HeartPulse, history: History, hourglass: Hourglass,
   inbox: Inbox, 'key-round': KeyRound, 'layout-dashboard': LayoutDashboard, list: List, lock: Lock, 'lock-open': LockOpen, 'log-out': LogOut, mail: Mail, 'mail-open': MailOpen, megaphone: Megaphone, menu: Menu,
   'message-circle': MessageCircle, moon: Moon, 'notebook-pen': NotebookPen, 'party-popper': PartyPopper, phone: Phone, 'phone-call': PhoneCall, pin: Pin, presentation: Presentation, 'refresh-cw': RefreshCw, search: Search,
@@ -66,3 +66,18 @@ export function PopUp({ children, close, label, wide }: { children: ReactNode; c
   return <div className="dim" onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }} onKeyDown={(e) => { if (e.key === 'Escape') close(); }}><div className={'card pop scroll auto' + (wide ? ' wide' : '') + (wide === 'xl' ? ' xl' : '')} role="dialog" aria-modal aria-label={label}>{children}</div></div>;
 }
 export const Head = ({ title, sub, children }: { title: string; sub: string; children?: ReactNode }) => <header className="head"><div><h1><Accent t={title} /></h1><p>{sub}</p></div><div className="row">{children}</div></header>;
+export function HotBtn({ isHot, anyHot, admin, busy, onMark, onClear }: { isHot: boolean; anyHot: boolean; admin: boolean; busy: boolean; onMark: () => void; onClear: () => void }) {
+  const [open, setOpen] = useState(false);
+  const lit = isHot || (admin && anyHot);
+  if (!lit) return <button type="button" className="btn small white" disabled={busy} onClick={onMark}><Icon n="flame" s={14} />Mark hot</button>;
+  return <div className="v1-dd">
+    <button type="button" className="btn small hot-on" disabled={busy} onClick={() => setOpen((x) => !x)}><Icon n="flame" s={14} />{isHot ? 'Hot (mine)' : 'Hot'}<Icon n="chevron-down" s={13} /></button>
+    {open ? <>
+      <button type="button" className="away" aria-label="Close hot menu" onClick={() => setOpen(false)} />
+      <div className="v1-menu hot-menu card" role="menu">
+        {admin && !isHot ? <button type="button" role="menuitem" disabled={busy} onClick={() => { setOpen(false); onMark(); }}><Icon n="flame" s={14} /><span><b>Mark hot (mine)</b></span></button> : null}
+        <button type="button" role="menuitem" className="warn" disabled={busy} onClick={() => { setOpen(false); onClear(); }}><Icon n="circle-x" s={14} /><span><b>Not hot anymore</b></span></button>
+      </div>
+    </> : null}
+  </div>;
+}

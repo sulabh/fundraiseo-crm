@@ -93421,7 +93421,7 @@ var init_locks = __esm({
 async function whoIs(h4, req) {
   const token2 = req.cookies[names(h4).session];
   if (!token2) return null;
-  const f3 = fingerprint(token2), now = h4.now(), today2 = indiaDay(now);
+  const f3 = fingerprint(token2), now = h4.now(), today2 = loginDay(now);
   const [s3] = await h4.db.q("select person_id, stage, last_used_at, password_day from sessions where fingerprint = $1 and expires_at > $2", [f3, at3(now)]);
   if (!s3) return null;
   const person = await getPerson(h4.db.q, s3.person_id);
@@ -93448,7 +93448,7 @@ async function whoIs(h4, req) {
 async function startSession(h4, q3, req, reply, id2, stage2, passwordDay) {
   if (req.seat) await q3("delete from sessions where fingerprint = $1", [req.seat.session]);
   const token2 = newToken(), life = stage2 === "in" || stage2 === "pin" || stage2 === "set-pin" ? DOOR.longestSignIn : DOOR.halfWay, now = h4.now();
-  const day4 = passwordDay ?? (stage2 === "in" || stage2 === "pin" || stage2 === "set-pin" ? indiaDay(now) : null);
+  const day4 = passwordDay ?? (stage2 === "in" || stage2 === "pin" || stage2 === "set-pin" ? loginDay(now) : null);
   await q3("delete from sessions where expires_at < $1", [at3(now)]);
   await q3(
     "insert into sessions (fingerprint, person_id, stage, computer, created_at, last_used_at, expires_at, password_day) values ($1,$2,$3,$4,$5,$5,$6,$7)",
@@ -93547,7 +93547,7 @@ function door(app, h4) {
     const p6 = await findPerson(h4.db.q, email3);
     const ok = p6?.password_hash && p6.status !== "stopped" ? await samePassword(password, p6.password_hash) : await pretendCheck(password);
     if (!p6 || !ok) throw await wrongTry(h4, req, email3, p6, "Wrong password") ?? new Stop(401, "That password is not right. Try again.");
-    const day4 = indiaDay(h4.now());
+    const day4 = loginDay(h4.now());
     if (!p6.pin_hash) {
       await startSession(h4, h4.db.q, req, reply, p6.id, "set-pin", day4);
       await h4.db.q("delete from wrong_tries where email = $1", [p6.email]);
@@ -93680,7 +93680,7 @@ function door(app, h4) {
       await q3("delete from wrong_tries where email = $1", [p6.email]);
       await note(h4, q3, req, p6, kind === "open" ? "Picked a first password" : "Picked a new password");
       if (kind === "open" && !p6.pin_hash) {
-        await startSession(h4, q3, req, reply, p6.id, "set-pin", indiaDay(h4.now()));
+        await startSession(h4, q3, req, reply, p6.id, "set-pin", loginDay(h4.now()));
         return { stage: "set-pin" };
       }
       await post(h4, q3, p6.email, "changed", { title: "Your password was changed", hello: `Hello ${p6.name}!`, lines: ["Your password is new now.", "It was not you? Tell the Admin at once."] });
@@ -93737,7 +93737,7 @@ function door(app, h4) {
     return { ok: true };
   });
 }
-var import_qrcode, names, cookie, PERSON, findPerson, getPerson, lockedMs, lockedStop, welcomeLetter, picture, USED, WRONG_CODE;
+var import_qrcode, names, loginDay, cookie, PERSON, findPerson, getPerson, lockedMs, lockedStop, welcomeLetter, picture, USED, WRONG_CODE;
 var init_door2 = __esm({
   "backend/door.ts"() {
     "use strict";
@@ -93748,6 +93748,7 @@ var init_door2 = __esm({
     init_house();
     init_locks();
     names = (h4) => h4.practice ? { session: "fr_in", computer: "fr_computer" } : h4.local ? { session: "fr_real_in", computer: "fr_real_computer" } : { session: "__Host-fr_in", computer: "__Host-fr_computer" };
+    loginDay = (ms) => indiaDay(ms - 6 * 60 * MINUTE);
     cookie = (h4, ms) => ({ path: "/", httpOnly: true, sameSite: "strict", secure: !h4.local, maxAge: Math.floor(ms / 1e3) });
     PERSON = "id, name, email, phone, status, jobs, papers, night, password_hash, pin_hash, phone_key, phone_key_new, created_at, last_in_at";
     findPerson = async (q3, email3) => (await q3(`select ${PERSON} from people where email = $1`, [email3]))[0] ?? null;
@@ -95523,12 +95524,20 @@ var init_mail = __esm({
 // backend/v1pull.ts
 var v1pull_exports = {};
 __export(v1pull_exports, {
-  pullV1Sheet: () => pullV1Sheet
+  getV1PullState: () => getV1PullState,
+  pullV1Sheet: () => pullV1Sheet,
+  setV1PullState: () => setV1PullState
 });
 import { createSign as createSign2 } from "node:crypto";
 import { chmodSync, existsSync as existsSync2, mkdirSync as mkdirSync2, readFileSync as readFileSync2, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join as join3 } from "node:path";
+async function setV1PullState(h4, disabled, byName) {
+  const prev = await getV1PullState(h4);
+  const next = disabled ? { disabled: true, disabledAt: at3(h4.now()), disabledBy: byName, retiredOnce: true } : { disabled: false, disabledAt: null, disabledBy: null, retiredOnce: prev.retiredOnce || true };
+  await keep(h4, h4.db.q, "v1_pull_state", next);
+  return next;
+}
 async function accessToken(key) {
   const now = Math.floor(Date.now() / 1e3);
   const head = `${b64url({ alg: "RS256", typ: "JWT" })}.${b64url({
@@ -95649,7 +95658,74 @@ async function restoreV2Duplicates(h4, saved) {
   });
   return restored;
 }
+async function addMissingV1Leads(h4, master, readAt) {
+  const rows = master["Leads"] ?? [];
+  if (rows.length <= 1) return { total: 0, added: 0, skipped: 0 };
+  const heads = rows[0].slice(1).map((x7) => String(x7).trim());
+  const col = (name2) => heads.findIndex((x7) => x7.toLowerCase() === name2.toLowerCase());
+  const idx = {
+    code: col("Lead ID"),
+    source: col("Source"),
+    name: col("Name"),
+    company: col("Company"),
+    email: col("Email"),
+    phone: col("Phone"),
+    date: col("Date received / added"),
+    remark: col("Latest remark (type here after each call)")
+  };
+  const norm = (s3) => cleanPhone(s3) ?? s3.replace(/\D/g, "").slice(-10);
+  const codes = /* @__PURE__ */ new Set(), emails = /* @__PURE__ */ new Set(), phones = /* @__PURE__ */ new Set();
+  const existing = await h4.db.q("select code, email, phone from leads");
+  for (const x7 of existing) {
+    if (x7.code) codes.add(String(x7.code).trim());
+    if (x7.email) emails.add(cleanEmail(String(x7.email)));
+    if (x7.phone) phones.add(norm(String(x7.phone)));
+  }
+  const known2 = await h4.db.q("select kind, value from also_known");
+  for (const k5 of known2) {
+    if (!k5.value) continue;
+    if (k5.kind === "email") emails.add(cleanEmail(String(k5.value)));
+    if (k5.kind === "phone") phones.add(norm(String(k5.value)));
+  }
+  let total = 0, added = 0, skipped = 0;
+  await h4.db.tx(async (q3) => {
+    for (let i2 = 1; i2 < rows.length; i2++) {
+      const cells = rows[i2].slice(1);
+      const get = (k5) => k5 >= 0 ? String(cells[k5] ?? "").trim() : "";
+      const code = get(idx.code);
+      if (!code) continue;
+      total++;
+      const rawEmail = get(idx.email), rawPhone = get(idx.phone);
+      const email3 = rawEmail ? cleanEmail(rawEmail) : null;
+      const phone = rawPhone ? cleanPhone(rawPhone) : null;
+      const phoneKey = rawPhone ? norm(rawPhone) : "";
+      if (codes.has(code) || email3 && emails.has(email3) || phoneKey && phones.has(phoneKey)) {
+        skipped++;
+        continue;
+      }
+      const parsedDate = Date.parse(get(idx.date));
+      const regAt = Number.isNaN(parsedDate) ? readAt : new Date(parsedDate).toISOString();
+      const name2 = get(idx.name) || get(idx.company) || code;
+      const source = get(idx.source) || "sheet";
+      await q3(
+        `insert into leads (code, name, company, email, phone, phone_raw, source, about, status, registered_at, added_at)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,'open',$9,$10)`,
+        [code, name2, get(idx.company), email3, phone, rawPhone, source, get(idx.remark), regAt, readAt]
+      );
+      codes.add(code);
+      if (email3) emails.add(email3);
+      if (phoneKey) phones.add(phoneKey);
+      added++;
+    }
+  });
+  return { total, added, skipped };
+}
 async function pullV1Sheet(h4) {
+  const state = await getV1PullState(h4);
+  if (state.disabled) {
+    const since = state.disabledAt ? new Date(state.disabledAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" }) : "earlier";
+    throw new Stop(409, `V1 Sheet pull is disabled since ${since} IST. Enable it first if you need to check for missing leads.`);
+  }
   const keyPath = h4.env.GOOGLE_KEY_FILE || join3(homedir(), "FundRaiseo-CRM-Data", "google-reader-key.json");
   const masterId = h4.env.MASTER_SHEET_ID || "1yBfWY5habAK5kItxAU2drQci7IlY8g1qb3xpKoyXM1A";
   const formsId = h4.env.FORMS_SHEET_ID || "";
@@ -95669,27 +95745,35 @@ async function pullV1Sheet(h4) {
   } else {
     throw new Stop(409, "No Forms Sheet ID or backup snapshot found.");
   }
-  const savedDupes = await snapshotV2Duplicates(h4);
   const readAt = at3(h4.now());
   const reading = { kind: "fundraiseo-reading", readAt, books: { Master: master, Forms: forms } };
   mkdirSync2(backupDir, { recursive: true });
   const backupFile = join3(backupDir, `reading-${readAt.replace(/[-:T]/g, "").slice(0, 12)}.json`);
   writeFileSync(backupFile, JSON.stringify(reading), { mode: 384 });
   chmodSync(backupFile, 384);
+  if (state.retiredOnce) {
+    const m8 = await addMissingV1Leads(h4, master, readAt);
+    await h4.db.q("insert into sync_runs (source, at, got, fresh, known, ok, error) values ('sheet',$1,$2,$3,$4,true,'')", [readAt, m8.total, m8.added, m8.skipped]);
+    return { ok: true, mode: "add-only", readAt, leads: m8.added, skipped: m8.skipped, total: m8.total, calls: 0, kept: 0 };
+  }
+  const savedDupes = await snapshotV2Duplicates(h4);
   const r3 = await bringIn(h4, reading);
   const kept = await restoreV2Duplicates(h4, savedDupes);
-  await h4.db.q("insert into readings (read_at, in_at, counts) values ($1,$1,$2)", [readAt, JSON.stringify(r3.counts)]);
+  await h4.db.q("insert into readings (read_at, in_at, counts) values ($1,$1,$2)", [readAt, JSON.stringify({ counts: r3.counts, look: r3.look ?? [] })]);
   const leadsCount = Math.max(0, (master["Leads"]?.length ?? 1) - 1);
   const callsCount = Math.max(0, (master["Call Log"]?.length ?? 1) - 1);
   await h4.db.q("insert into sync_runs (source, at, got, fresh, known, ok, error) values ('sheet',$1,$2,$2,0,true,'')", [readAt, leadsCount]);
-  return { ok: true, readAt, leads: leadsCount, calls: callsCount, kept, counts: r3.counts };
+  return { ok: true, mode: "full", readAt, leads: leadsCount, skipped: 0, total: leadsCount, calls: callsCount, kept, counts: r3.counts };
 }
-var MASTER_TABS, FORMS_TABS, SECRET_COLS, b64url;
+var DEFAULT_V1_STATE, getV1PullState, MASTER_TABS, FORMS_TABS, SECRET_COLS, b64url;
 var init_v1pull = __esm({
   "backend/v1pull.ts"() {
     "use strict";
     init_reading();
     init_house();
+    init_door();
+    DEFAULT_V1_STATE = { disabled: false, disabledAt: null, disabledBy: null, retiredOnce: false };
+    getV1PullState = (h4) => setting(h4.db.q, "v1_pull_state", DEFAULT_V1_STATE);
     MASTER_TABS = [
       "Leads",
       "Rejected Leads",
@@ -96365,8 +96449,11 @@ async function wipe(q3, id2) {
 async function lastReading(q3) {
   const [r3] = await q3('select read_at as "readAt", in_at as "inAt", counts from readings order by id desc limit 1');
   if (!r3) return null;
-  const codes = r3.counts.look.flatMap((x7) => x7.codes).flatMap((c3) => c3.match(/\d{8}[A-Z]+\d+/g) ?? []);
-  return { ...r3, ids: Object.fromEntries((await q3("select k.code, coalesce(l.joined_into, l.id) as id from lead_codes k join leads l on l.id = k.lead_id where k.code = any($1)", [codes])).map((x7) => [x7.code, x7.id])) };
+  const counts = Array.isArray(r3.counts) ? { counts: r3.counts, look: [] } : r3.counts ?? { counts: [], look: [] };
+  const look = Array.isArray(counts.look) ? counts.look : [];
+  const codes = look.flatMap((x7) => Array.isArray(x7.codes) ? x7.codes : []).flatMap((c3) => String(c3).match(/\d{8}[A-Z]+\d+/g) ?? []);
+  const ids = codes.length ? Object.fromEntries((await q3("select k.code, coalesce(l.joined_into, l.id) as id from lead_codes k join leads l on l.id = k.lead_id where k.code = any($1)", [codes])).map((x7) => [x7.code, x7.id])) : {};
+  return { ...r3, counts: { counts: Array.isArray(counts.counts) ? counts.counts : [], look }, ids };
 }
 async function checkHealth(h4) {
   const q3 = h4.db.q, one2 = async (s4, p6 = []) => (await q3(s4, p6))[0], out2 = [], add = (ok, title, good, bad = good, page) => out2.push({ ok, title, text: ok ? good : bad, ...ok || !page ? {} : { page } });
@@ -97032,11 +97119,18 @@ function syncs(app, h4) {
       const s3 = rows.get(source), pipe2 = PIPES[source], on2 = h4.practice || (pipe2 ? ready(h4, pipe2) : true);
       return { source, name: NAMES2[source], how, state: !on2 ? "off" : s3?.state ?? "good", error: s3?.error ?? "", lastOk: s3?.last_ok_at ?? null, ...x7 };
     };
-    return {
-      list: [line("linkedin", "Every 15 minutes", { connect: true }), line("meta", "At once, and a safety check every 15 minutes"), line("platform", "Every hour"), line("website", "At once", { state: h4.practice || h4.env.WEBSITE_SECRET ? "good" : "off" }), line("sheet", w7.n ? `${w7.n} changes on the way` : "A few seconds behind", { state: h4.practice || h4.env.SHEET_ID ? rows.get("sheet")?.state ?? "good" : "off" }), line("letters", `${m8.n} letters today`, { state: h4.practice || h4.env.BREVO_KEY ? rows.get("letters")?.state ?? "good" : "off" })],
-      runs: await q3("select id, source, at, got, fresh, known, ok, error from sync_runs order by id desc limit 40"),
-      waiting: (await q3("select count(*)::int as n from intake where status = 'waiting'"))[0].n
-    };
+    const list = [line("linkedin", "Every 15 minutes", { connect: true }), line("meta", "At once, and a safety check every 15 minutes"), line("platform", "Every hour"), line("website", "At once", { state: h4.practice || h4.env.WEBSITE_SECRET ? "good" : "off" }), line("sheet", w7.n ? `${w7.n} changes on the way` : "A few seconds behind", { state: h4.practice || h4.env.SHEET_ID ? rows.get("sheet")?.state ?? "good" : "off" }), line("letters", `${m8.n} letters today`, { state: h4.practice || h4.env.BREVO_KEY ? rows.get("letters")?.state ?? "good" : "off" })];
+    const { getV1PullState: getV1PullState2 } = await Promise.resolve().then(() => (init_v1pull(), v1pull_exports));
+    return { list, runs: await q3("select id, source, at, got, fresh, known, ok, error from sync_runs order by id desc limit 40"), waiting: (await q3("select count(*)::int as n from intake where status = 'waiting'"))[0].n, v1Pull: await getV1PullState2(h4) };
+  });
+  app.post("/api/syncs/v1-sheet/toggle", { config: { rateLimit: { max: 20, timeWindow: 10 * MINUTE } } }, async (req) => {
+    const p6 = me2(req, "admin");
+    if (h4.practice) throw new Stop(409, "V1 Sheet pull works on real data only.");
+    const disabled = !!req.body?.disabled;
+    const { setV1PullState: setV1PullState2 } = await Promise.resolve().then(() => (init_v1pull(), v1pull_exports));
+    const state = await setV1PullState2(h4, disabled, p6.name);
+    await note(h4, q3, req, p6, disabled ? "Disabled V1 Sheet pull" : "Re-enabled V1 Sheet pull (add-only mode)", false, "change");
+    return state;
   });
   app.post("/api/syncs/v1-sheet/pull", { config: { rateLimit: { max: 10, timeWindow: 10 * MINUTE } } }, async (req) => {
     const p6 = me2(req, "admin");
@@ -97044,7 +97138,7 @@ function syncs(app, h4) {
     const { pullV1Sheet: pullV1Sheet2 } = await Promise.resolve().then(() => (init_v1pull(), v1pull_exports));
     try {
       const r3 = await pullV1Sheet2(h4);
-      await note(h4, q3, req, p6, `Pulled V1 Sheet (${r3.leads} leads, ${r3.calls} calls)`, false, "change");
+      await note(h4, q3, req, p6, r3.mode === "add-only" ? `Checked V1 Sheet (add-only: +${r3.leads} missing, ${r3.skipped} skipped)` : `Pulled V1 Sheet (${r3.leads} leads, ${r3.calls} calls)`, false, "change");
       return r3;
     } catch (e) {
       if (e instanceof Stop) throw e;
@@ -98621,7 +98715,7 @@ async function start2() {
         process.exit(1);
       }
     } else {
-      if (other?.build && other.build !== "2.0.0-stage7.67") {
+      if (other?.build && other.build !== "2.0.0-stage7.97") {
         console.log("\n  An older version of the app is still open.\n  Close its black window first, then double-click the start file again.\n");
         process.exit(1);
       }
@@ -98640,7 +98734,7 @@ async function start2() {
   const key = Buffer.from(here ? here.key : practice2 ? practiceKey() : env2.APP_KEY, "base64");
   if (key.length !== 32) throw new Error("APP_KEY must be 32 bytes, in base64.");
   const db = here ? here.db : practice2 ? await openLocal(file2("../local-data/database")) : await openServer(env2.DATABASE_URL);
-  const h4 = { db, key, practice: practice2, local: mode !== "server", address: mode === "server" ? env2.APP_ADDRESS.replace(/\/$/, "") : `http://localhost:${port}`, now: Date.now, build: "2.0.0-stage7.67", env: mode === "server" ? env2 : {}, fetch };
+  const h4 = { db, key, practice: practice2, local: mode !== "server", address: mode === "server" ? env2.APP_ADDRESS.replace(/\/$/, "") : `http://localhost:${port}`, now: Date.now, build: "2.0.0-stage7.97", env: mode === "server" ? env2 : {}, fetch };
   if (process.argv[2] === "help-me-in") {
     await helpMeIn(db, h4);
     await db.close();

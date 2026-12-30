@@ -124,14 +124,16 @@ export function Shell({ practice, leave }: { practice: boolean; leave: (id: numb
         {v === 'admin' && me.sync ? <SyncPill s={me.sync} /> : null}
         {both ? <div className="sw" role="group" aria-label="Which work now?">{(['work', 'admin'] as const).map((x) => <button key={x} type="button" className={x === v ? 'on' : ''} aria-pressed={x === v} onClick={() => x !== v && change(x)}>{x === 'work' ? 'My work' : 'Admin'}{x !== v && other ? <b>{other}</b> : null}</button>)}</div> : null}
         {work && me.jobs.includes('member') && me.jobs.includes('delight') ? <div className="labels">{(['member', 'delight'] as const).map((j) => <span key={j} className={j}><Icon n={j === 'member' ? 'phone' : 'hand-heart'} s={15} />{JOB_NAME[j]}</span>)}</div> : null}
-        <button type="button" className="round tone" aria-label={me.night ? 'Light mode' : 'Dark mode'} title={me.night ? 'Light mode' : 'Dark mode'} onClick={async () => { const on = !me.night; document.documentElement.dataset.night = String(on); await ask('/api/me/night', { on }).catch(() => {}); await load(); }}><Icon n={me.night ? 'sun' : 'moon'} s={16} /></button>
+        <button type="button" className="round tone" aria-label={me.night ? 'Light mode' : 'Dark mode'} title={me.night ? 'Light mode' : 'Dark mode'} onClick={async () => { const on = !me.night; document.documentElement.dataset.night = String(on); localStorage.setItem('fr_night', String(on)); await ask('/api/me/night', { on }).catch(() => {}); await load(); }}><Icon n={me.night ? 'sun' : 'moon'} s={16} /></button>
         <button type="button" className="round bell" aria-label={`Notifications: ${forView.length}`} title="Notifications" aria-expanded={open === 'bell'} onClick={() => { if (window.innerWidth > 1180) foldPanel(); else setOpen(open === 'bell' ? null : 'bell'); }}><Icon n="bell" s={16} />{forView.length ? <u>{forView.length}</u> : null}</button>
         <button type="button" className="me" aria-expanded={open === 'me'} onClick={() => setOpen(open === 'me' ? null : 'me')}><Face name={me.name} s={30} /><span className="wide-only">{me.name}<small>{both ? (v === 'admin' ? 'Admin' : 'My work') : me.jobs.length > 1 ? 'Two jobs' : JOB_NAME[me.jobs[0]!]}</small></span></button>
       </div>
       <main id="main-content" className="work" tabIndex={-1}>
-        {offline ? <div className="ice" role="status"><Icon n="wifi-off" s={20} /><span><b>No internet.</b> What you save now waits on this phone and goes out by itself.</span></div> : null}
-        {me.frozen.on ? <div className="ice" role="status"><Icon n="snowflake" s={20} /><span><b>Everything is frozen</b> by {me.frozen.by}. New leads wait at the door.</span></div> : null}
-        {pageFor({ spot, rest: path.split('/').slice(2), me, view: v, inMenu: !!page, reload: load, open: forView, news, press }) ?? (page ? <Soon page={page} me={me} view={v} practice={practice} askMore={() => setOpen('ask')} /> : <Lost home={first} />)}
+        <div className="work-in">
+          {offline ? <div className="ice" role="status"><Icon n="wifi-off" s={20} /><span><b>No internet.</b> What you save now waits on this phone and goes out by itself.</span></div> : null}
+          {me.frozen.on ? <div className="ice" role="status"><Icon n="snowflake" s={20} /><span><b>Everything is frozen</b> by {me.frozen.by}. New leads wait at the door.</span></div> : null}
+          {pageFor({ spot, rest: path.split('/').slice(2), me, view: v, inMenu: !!page, reload: load, open: forView, news, press }) ?? (page ? <Soon page={page} me={me} view={v} practice={practice} askMore={() => setOpen('ask')} /> : <Lost home={first} />)}
+        </div>
       </main>
       <aside className="dock" aria-label="Notifications">{thin ? <button type="button" className="dock-thin" aria-label={`Show the notifications: ${forView.length}`} title="Notifications" onClick={foldPanel}><Icon n="chevron-left" s={15} w={2.4} /><Icon n="bell" s={17} />{forView.length ? <u>{forView.length}</u> : null}</button> : <Panel key={v} view={v} open={forView} news={news} press={press} all={all} fold={foldPanel} />}</aside>
 

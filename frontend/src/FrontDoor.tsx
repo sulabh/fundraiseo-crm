@@ -32,21 +32,26 @@ function useTilt() {
 
 export function Half({ big, small, busy, children }: { big?: ReactNode; small?: string; busy?: boolean; children: ReactNode }) {
   const [enter] = useState(() => !came), [on, setOn] = useState(turn), card = useTilt();
+  const [night, setNight] = useState(() => document.documentElement.dataset.night === 'true' || localStorage.getItem('fr_night') === 'true');
   useEffect(() => { came = true; if (calm()) return; const t = setInterval(() => { turn = (turn + 1) % 3; setOn(turn); }, 3600); return () => clearInterval(t); }, []);
+  const toggleNight = () => { const next = !night; setNight(next); document.documentElement.dataset.night = String(next); localStorage.setItem('fr_night', String(next)); };
   return (
-    <main className={'door' + (enter ? ' enter' : '')}>
-      <section className="hi">
-        <span className="orb one" aria-hidden /><span className="orb two" aria-hidden />
-        <div className="logo-card"><img src="/logo.webp" alt="FundRaiseo, initiative by Samvedanam" width="640" height="141" /></div>
-        <div className="hi-mid">
-          <p className="hi-big">{big ?? <>Lead Management &amp;<br />Onboarding <span className="accent">System</span></>}</p>
-          <p className="hi-small">{small ?? 'Every founder. Every call. One place.'}</p>
-          <ol className="cards3">{CARDS.map(([i, t, s], n) => <li key={t} className={n === on ? 'on' : ''}><span className="num2">0{n + 1}</span><span><b>{t}</b><small>{s}</small></span><Icon n={i} s={22} w={1.8} /></li>)}</ol>
-        </div>
-        <p className="hi-foot"><Icon n="lock" s={15} />Only for the FundRaiseo team</p>
-      </section>
-      <section className="card-side"><div ref={card} className={'card door-card' + (busy ? ' saving' : '')}><div className={enter ? '' : 'step-in'}>{children}</div></div></section>
-    </main>
+    <>
+      <button type="button" className="round tone door-tone" aria-label={night ? 'Light mode' : 'Dark mode'} title={night ? 'Light mode' : 'Dark mode'} onClick={toggleNight}><Icon n={night ? 'sun' : 'moon'} s={16} /></button>
+      <main className={'door' + (enter ? ' enter' : '')}>
+        <section className="hi">
+          <span className="orb one" aria-hidden /><span className="orb two" aria-hidden />
+          <div className="logo-card"><img src="/logo.webp" alt="FundRaiseo, initiative by Samvedanam" width="640" height="141" /></div>
+          <div className="hi-mid">
+            <p className="hi-big">{big ?? <>Lead Management &amp;<br />Onboarding <span className="accent">System</span></>}</p>
+            <p className="hi-small">{small ?? 'Every founder. Every call. One place.'}</p>
+            <ol className="cards3">{CARDS.map(([i, t, s], n) => <li key={t} className={n === on ? 'on' : ''}><span className="num2">0{n + 1}</span><span><b>{t}</b><small>{s}</small></span><Icon n={i} s={22} w={1.8} /></li>)}</ol>
+          </div>
+          <p className="hi-foot"><Icon n="lock" s={15} />Only for the FundRaiseo team</p>
+        </section>
+        <section className="card-side"><div ref={card} className={'card door-card' + (busy ? ' saving' : '')}><div className={enter ? '' : 'step-in'}>{children}</div></div></section>
+      </main>
+    </>
   );
 }
 /** Minutes left, as a ring that gets shorter. */

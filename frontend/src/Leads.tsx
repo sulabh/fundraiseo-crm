@@ -5,52 +5,160 @@ import { lc } from '../../shared/days.ts';
 import { showPhone } from '../../shared/door.ts';
 import { LETTERS } from '../../shared/letters.ts';
 import { ask, go, useWork } from './lib.ts';
-import { Accent, Bad, Box, Btn, Card, Face, Head, Icon, Pick, Pill, PopUp, Say } from './parts.tsx';
+import { Accent, Bad, Box, Btn, Card, Face, Head, HotBtn, Icon, Pick, Pill, PopUp, Say } from './parts.tsx';
 import { OldLines } from './Here.tsx';
 import { Backlog, changed, Code, Colour1, DayPick, dayText, Empty, Field, LeadLine, lineWhen, nowDay, ResultPill, Select, Stat, Table, Tabs, toast, useData, useWords, Wait, when, Who, type Line } from './common.tsx';
 import type { Me } from './Shell.tsx';
-import { BringBack, Owner, useMembers } from './Admin.tsx';
+import { BringBack, LeadDeck, Owner, useMembers } from './Admin.tsx';
 import { keepToday, saveOrKeep } from './offline.ts';
 import { KeptCalls } from './PhoneApp.tsx';
 
 type Mine = { today: string; list: Line[]; done: { id: number; name: string; company: string; result: string; note: string; at: string; nextOn: string | null; status: string }[] };
 const AddBtn = () => <Btn onClick={() => go('/add-lead')}><Icon n="plus" s={15} />Add a lead</Btn>;
 
+function TodayRight({ active, activeIdx, total, hotWork, onCall, say }: { active: Line; activeIdx: number; total: number; hotWork: ReturnType<typeof useWork>; onCall: () => void; say: (kind: 'results' | 'sources' | 'important', code: string | null) => string }) {
+  const { data, bad } = useData<One>(`/api/leads/${active.id}`);
+  const digits = (active.phone ?? '').replace(/\D+/g, '');
+  const checks = data?.checks ?? [], doneChk = checks.filter((c) => c.ok).length, totChk = checks.length || 5;
+  const chkTone = doneChk >= totChk ? 'green' : doneChk >= 3 ? 'amber' : 'red';
+  return <div className="md-right">
+    <div className={`card md-detail cl-${active.colour === 'red' ? 'red' : active.colour === 'green' ? 'green' : active.colour === 'amber' || active.colour === 'quiet' ? 'amber' : 'purple'}`}>
+      <div className="md-head">
+        <div className="md-title">
+          <div className="row" style={{ gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <h2>{active.name}</h2>
+            {active.hotBy?.length ? <Pill tone="A">Hot · {active.hotBy.join(', ')}</Pill> : null}
+            {active.onPlatform ? <Pill tone="P">On FundRaiseo</Pill> : null}
+          </div>
+          <p className="mut"><Code c={active.code} /> · {[active.company || 'No company yet', say('sources', active.source)].filter(Boolean).join(' · ')}</p>
+        </div>
+        <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+          <Colour1 c={active.colour} />
+          <HotBtn isHot={!!active.isHot} anyHot={!!active.hotBy?.length} admin={false} busy={hotWork.busy}
+            onMark={() => hotWork.run(async () => { await ask(`/api/leads/${active.id}/hot`, { on: true, note: '' }); toast('Marked as Hot!'); changed(); })}
+            onClear={() => hotWork.run(async () => { await ask(`/api/leads/${active.id}/hot`, { on: false, all: false }); toast('Not hot anymore.'); changed(); })} />
+        </div>
+      </div>
+      <div className="md-facts">
+        <div><span>Phone</span><b>{active.phone ? showPhone(active.phone) : <span className="red">Missing</span>}</b></div>
+        <div><span>Assigned</span><b>{active.owner ?? 'Unassigned'}</b></div>
+        <div><span>Last result</span><b>{active.lastResult ? say('results', active.lastResult) : 'No call yet'}</b></div>
+        <div><span>Next call</span><b>{dayText(active.nextOn)}</b></div>
+      </div>
+      <div className="md-mid-grid">
+        <div className="md-note">
+          <span>Latest remark</span>
+          <p>{active.says ? `“${active.says}”` : 'No call note yet — say hello and ask about the idea.'}</p>
+        </div>
+        <div className="md-chk">
+          <div className="md-chk-head">
+            <span>Approval checklist</span>
+            <b>{data ? `${doneChk}/${totChk} complete` : 'Loading…'}</b>
+          </div>
+          <div className="md-chk-track" role="progressbar" aria-valuenow={doneChk} aria-valuemin={0} aria-valuemax={totChk}>
+            <i className={chkTone} style={{ width: `${data ? Math.round((doneChk / totChk) * 100) : 0}%` }} />
+          </div>
+        </div>
+      </div>
+      <div className="md-actions">
+        {active.phone ? <a className="btn green" href={`tel:${active.phone}`} onClick={() => setTimeout(onCall, 600)}><Icon n="phone" s={15} />Call</a> : null}
+        {digits ? <a className="btn white" href={`https://wa.me/${digits.length === 10 ? '91' + digits : digits}`} target="_blank" rel="noreferrer" onClick={() => { void ask(`/api/leads/${active.id}/touch`, { what: 'whatsapp' }).then(changed, () => {}); }}><Icon n="message-circle" s={15} />WhatsApp</a> : null}
+        <Btn onClick={onCall}><Icon n="pencil" s={15} />What happened?</Btn>
+        <Btn kind="white" onClick={() => go(`/lead/${active.id}`)}>Open full page<Icon n="arrow-right" s={14} /></Btn>
+      </div>
+    </div>
+    <div className="card md-history">
+      <div className="md-hist-head">
+        <h3>Call history · {active.name}</h3>
+        <span className="mut" style={{ fontSize: 11.5 }}>{activeIdx + 1} / {total} · {data ? `${data.story.length} ${data.story.length === 1 ? 'entry' : 'entries'}` : 'Loading…'}</span>
+      </div>
+      {!data ? <Wait bad={bad} /> : data.story.length ? <div className="md-hist-scroll"><StoryList list={data.story} max={50} /></div> : <p className="mut" style={{ fontSize: 12.5, margin: 0 }}>No calls or history yet.</p>}
+    </div>
+  </div>;
+}
+
 export function Today({ plain, me }: { plain?: boolean; me: Me }) {
-  const { data, bad } = useData<Mine>('/api/leads/mine'), [tab, setTab] = useState('left'); useEffect(() => { if (data) keepToday(me, data.list.filter((l) => !l.workedToday)); }, [data]);
+  const { data, bad } = useData<Mine>('/api/leads/mine'), { say } = useWords(), [tab, setTab] = useState('left'), [picked, setPicked] = useState<number | null>(null), [calling, setCalling] = useState<Line | null>(null);
+  const hotWork = useWork();
+  useEffect(() => { if (data) keepToday(me, data.list.filter((l) => !l.workedToday)); }, [data]);
   if (!data) return <Wait bad={bad} />;
   const left = data.list.filter((l) => !l.workedToday), d = (l: Line) => due(l.nextOn, data.today);
   const show: Record<string, Line[]> = { left, today: left.filter((l) => d(l) === 'today'), late: left.filter((l) => d(l) === 'late'), new: left.filter((l) => l.colour === 'new'), quiet: left.filter((l) => l.colour === 'quiet'), green: left.filter((l) => l.colour === 'green'), amber: left.filter((l) => l.colour === 'amber'), red: left.filter((l) => l.colour === 'red') };
   const colour = (['new', 'quiet', 'green', 'amber', 'red'] as string[]).includes(tab) ? (tab as Colour) : null;
+  const rows = tab === 'done' ? [] : (show[tab] ?? []);
+  const activeIdx = Math.max(0, rows.findIndex((l) => l.id === picked)), active = rows[activeIdx] ?? null;
+  const stepToNext = () => { const next = rows[activeIdx + 1] ?? rows[activeIdx - 1] ?? null; setPicked(next?.id ?? null); };
   return <>
     {plain ? null : <Head title="Today's calls" sub={`${left.length} left to do today · ${data.done.length} done today`}><AddBtn /></Head>}
     <KeptCalls id={me.id} />
-    <Backlog title="Left today" n={left.length} unit={left.length === 1 ? 'person to call' : 'people to call'} list={left} on={colour} pick={(c) => setTab(c ?? 'left')} />
-    <Tabs on={tab} set={setTab} list={[['left', `Left today ${left.length}`], ['today', `Due today ${show.today!.length}`], ['late', `Late ${show.late!.length}`], ['new', `Not called ${show.new!.length}`], ['quiet', `Quiet ${show.quiet!.length}`], ['done', `Done today ${data.done.length}`]]} />
+    <Backlog title="Left today" n={left.length} unit={left.length === 1 ? 'person to call' : 'people to call'} list={left} on={colour} pick={(c) => { setTab(c ?? 'left'); setPicked(null); }} />
+    <Tabs on={tab} set={(x) => { setTab(x); setPicked(null); }} list={[['left', `Left today ${left.length}`], ['today', `Due today ${show.today!.length}`], ['late', `Late ${show.late!.length}`], ['new', `Not called ${show.new!.length}`], ['quiet', `Quiet ${show.quiet!.length}`], ['done', `Done today ${data.done.length}`]]} />
     {tab === 'done' ? (data.done.length ? <div className="lines">{data.done.map((x) => <a key={x.id} className="li done" href={`/lead/${x.id}`} onClick={(e) => { e.preventDefault(); go(`/lead/${x.id}`); }}><span className="face tickface"><Icon n="check" s={18} w={3} /></span><span className="grow"><span className="li-top"><b>{x.name}</b><span className="mut">{x.company}</span><ResultPill r={x.result} /></span><small>{x.note || 'No words'}{x.nextOn && x.status === 'open' ? ` · Next call: ${dayText(x.nextOn)}` : ''}</small></span><b className="li-when">{when(x.at)}</b></a>)}</div> : <Empty icon="phone" title="No calls saved today yet">Save one, and it moves here.</Empty>)
-      : show[tab]!.length ? <div className="lines">{show[tab]!.map((l) => <LeadLine key={l.id} l={l} />)}</div> : <Empty icon="party-popper" title={tab === 'left' ? 'All done for today!' : 'Nobody here'}>{tab === 'left' ? 'New leads show up by themselves.' : 'Look at the other tabs.'}</Empty>}
+      : rows.length && active ? <div className="md-split">
+          <div className="md-list" role="listbox" aria-label="Today's call queue">
+            {rows.map((l) => {
+              const sel = l.id === active.id;
+              const ld = (l.phone ?? '').replace(/\D+/g, '');
+              return <div key={l.id} role="option" tabIndex={0} aria-selected={sel} className={`md-item md-tone-${l.colour}` + (sel ? ' on' : '')} onClick={() => setPicked(l.id)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setPicked(l.id); } }}>
+                <div className="md-i-top">
+                  <span className="md-i-name">{l.name}{l.isHot ? <Icon n="flame" s={12} /> : null}</span>
+                  <span className={`md-i-badge ${l.colour}`}>● {l.colour.charAt(0).toUpperCase() + l.colour.slice(1)}</span>
+                </div>
+                <div className="md-i-sub">
+                  <span>{l.company || 'No company yet'}</span>
+                  {l.onPlatform ? <span className="md-i-plat">On FundRaiseo</span> : null}
+                </div>
+                <div className="md-i-mid">
+                  <span className="md-i-date"><Icon n="calendar-days" s={12} />{dayText(l.nextOn)}</span>
+                  {ld ? <a className="md-i-call" href={`tel:${l.phone}`} onClick={(e) => { e.stopPropagation(); setTimeout(() => setCalling(l), 600); }}><Icon n="phone" s={12} />Call</a> : null}
+                </div>
+                <div className="md-i-foot">
+                  <span className="md-i-src">{[say('sources', l.source), l.owner].filter(Boolean).join(' · ')}</span>
+                  <span className="md-i-res">{l.lastResult ? say('results', l.lastResult) : 'No call yet'}</span>
+                </div>
+              </div>;
+            })}
+          </div>
+          <TodayRight active={active} activeIdx={activeIdx} total={rows.length} hotWork={hotWork} onCall={() => setCalling(active)} say={say} />
+        </div>
+      : <Empty icon="party-popper" title={tab === 'left' ? 'All done for today!' : 'Nobody here'}>{tab === 'left' ? 'New leads show up by themselves.' : 'Look at the other tabs.'}</Empty>}
+    {calling ? <CallBox l={calling} onFix={() => { const id = calling.id; setCalling(null); go(`/lead/${id}`); }} close={() => { setCalling(null); stepToNext(); }} /> : null}
   </>;
 }
 
 export function NotCalled() {
   const { data, bad } = useData<Mine>('/api/leads/mine'); if (!data) return <Wait bad={bad} />;
-  const list = data.list.filter((l) => l.colour === 'new'), first = list[0];
+  const list = [...data.list.filter((l) => l.colour === 'new')].sort((a, b) => Date.parse(a.since) - Date.parse(b.since)), first = list[0];
   return <><Head title="Not called yet" sub={list.length === 1 ? '1 person has never had a call from us' : `${list.length} people have never had a call from us`} />
-    <div className="stats"><Stat k="Waiting for a first call" n={list.length} tone="red" /><Stat k="Waiting the longest" n={first ? lineWhen(first).replace('Waiting ', '') : '-'} s={first?.name} /></div>
+    <div className="stats">
+      <div className="card stat can red" role="button" tabIndex={0} onClick={() => document.querySelector('.lines')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })} onKeyDown={(e) => { if (e.key === 'Enter') document.querySelector('.lines')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }}><span className="k">Waiting for a first call</span><b>{list.length}</b><small>View all {list.length} leads</small></div>
+      <div className="card stat can" role="button" tabIndex={0} onClick={() => { if (first) go(`/lead/${first.id}`); }} onKeyDown={(e) => { if (e.key === 'Enter' && first) go(`/lead/${first.id}`); }}><span className="k">Waiting the longest</span><b>{first ? lineWhen(first).replace('Waiting ', '') : '-'}</b><small>{first ? `${first.name} · 1 oldest lead` : ''}</small></div>
+    </div>
     {list.length ? <><div className="lines">{list.map((l) => <LeadLine key={l.id} l={l} />)}</div><p className="mut under-list"><Icon n="arrow-up" s={15} />The person who has waited the longest is always on top.</p></> : <Empty icon="party-popper" title="Everybody had a call">New leads show up here by themselves.</Empty>}</>;
 }
 
 export function MyLeads() {
-  const { data, bad } = useData<Mine>('/api/leads/mine'), { words } = useWords(), [f, set] = useState({ tab: 'all' as 'all' | 'hot', colour: null as Colour | null, result: '', source: '' });
+  const { data, bad } = useData<Mine>('/api/leads/mine'), { words } = useWords(), members = useMembers(), [view, setView] = useState<'table' | 'deck'>('table'), [picked, setPicked] = useState<number | null>(null), [f, set] = useState({ tab: 'all' as 'all' | 'hot', colour: null as Colour | null, result: '', source: '' });
   if (!data) return <Wait bad={bad} />;
   const hotCount = data.list.filter((l) => l.isHot).length;
   const list = data.list.filter((l) => (f.tab !== 'hot' || l.isHot) && (!f.colour || l.colour === f.colour) && (!f.result || (l.lastResult ?? 'new') === f.result) && (!f.source || l.source === f.source));
   return <><Head title="My leads" sub={`All ${data.list.length} open leads, called or not`}><AddBtn /></Head>
     <Backlog title="All my open leads" n={data.list.length} unit="still open" list={data.list} on={f.colour} pick={(colour) => set({ ...f, colour })} />
-    <div className="row between"><Tabs on={f.tab} set={(tab) => set({ ...f, tab: tab as 'all' | 'hot' })} list={[['all', `All ${data.list.length}`], ['hot', `Hot ${hotCount}`]]} />
-      <div className="filters"><Select label="Last call" value={f.result} set={(result) => set({ ...f, result })} all="Any status" list={[{ code: 'new', name: 'No call yet' }, ...(words?.results ?? [])]} /><Select label="Source" value={f.source} set={(source) => set({ ...f, source })} all="Any source" list={words?.sources ?? []} />{f.colour || f.result || f.source ? <button type="button" className="link" onClick={() => set({ ...f, colour: null, result: '', source: '' })}>Show everyone</button> : null}</div>
+    <div className="leads-bar-1">
+      <Tabs on={f.tab} set={(tab) => { set({ ...f, tab: tab as 'all' | 'hot' }); setPicked(null); }} list={[['all', `All ${data.list.length}`], ['hot', `Hot ${hotCount}`]]} />
+      <div className="leads-drops">
+        <Select label="Last call" value={f.result} set={(result) => set({ ...f, result })} all="Any status" list={[{ code: 'new', name: 'No call yet' }, ...(words?.results ?? [])]} />
+        <Select label="Source" value={f.source} set={(source) => set({ ...f, source })} all="Any source" list={words?.sources ?? []} />
+        {f.colour || f.result || f.source ? <button type="button" className="link" onClick={() => set({ ...f, colour: null, result: '', source: '' })}>Clear</button> : null}
+        <div className="sw" role="group" aria-label="View">
+          <button type="button" aria-pressed={view === 'deck'} className={view === 'deck' ? 'on' : ''} onClick={() => setView('deck')}>Deck</button>
+          <button type="button" aria-pressed={view === 'table'} className={view === 'table' ? 'on' : ''} onClick={() => setView('table')}>Table</button>
+        </div>
+      </div>
     </div>
-    {list.length ? <Table head={['Lead ID', 'Name', 'Company', 'Colour', 'Last time', 'Next call']} rows={list.map((l) => ({ key: l.id, to: `/lead/${l.id}`, cells: [<Code c={l.code} />, <span className="row">{<Who name={l.name} />}{l.isHot ? <Pill tone="A">Hot{l.hotBy?.length ? ` · ${l.hotBy.join(', ')}` : ''}</Pill> : null}{l.onPlatform ? <Pill tone="P">On FundRaiseo</Pill> : null}</span>, l.company, <Colour1 c={l.colour} />, <ResultPill r={l.lastResult} />, dayText(l.nextOn)] }))} /> : <Empty icon="search" title={f.tab === 'hot' ? 'No hot leads yet' : 'Nobody fits'}>{f.tab === 'hot' ? 'Open a lead and click Hot to track your top deals here.' : 'Change the filters.'}</Empty>}</>;
+    {!list.length ? <Empty icon="search" title={f.tab === 'hot' ? 'No hot leads yet' : 'Nobody fits'}>{f.tab === 'hot' ? 'Open a lead and click Hot to track your top deals here.' : 'Change the filters.'}</Empty>
+      : view === 'deck' ? <LeadDeck key={`${f.tab}-${f.colour ?? ''}-${f.result}-${f.source}`} list={list} total={list.length} picked={picked} setPicked={setPicked} members={members} />
+      : <Table head={['Lead ID', 'Name', 'Company', 'Colour', 'Last time', 'Next call']} rows={list.map((l) => ({ key: l.id, to: `/lead/${l.id}`, cells: [<Code c={l.code} />, <span className="row">{<Who name={l.name} />}{l.isHot ? <Pill tone="A">Hot{l.hotBy?.length ? ` · ${l.hotBy.join(', ')}` : ''}</Pill> : null}{l.onPlatform ? <Pill tone="P">On FundRaiseo</Pill> : null}</span>, l.company, <Colour1 c={l.colour} />, <ResultPill r={l.lastResult} />, dayText(l.nextOn)] }))} />}</>;
 }
 
 // ---- one lead
@@ -71,7 +179,7 @@ export function LeadPage({ id, me }: { id: number; me: Me }) {
   const state = l.status === 'review' ? <Pill tone="A">Waiting for the Admin</Pill> : l.status === 'client' ? <Pill tone="G">Onboarded</Pill> : l.status === 'rejected' ? <Pill tone="R">{say('results', l.rejectWhy)}</Pill> : l.status === 'asked' ? <Pill tone="A">New, waiting for the Admin</Pill> : l.status === 'joined' ? <Pill>Joined with another</Pill> : <><Colour1 c={l.colour} />{l.lastResult ? <Pill tone="N">{say('results', l.lastResult)}</Pill> : null}</>;
   return <>
     <button type="button" className="link back" onClick={() => (history.length > 1 ? history.back() : go('/'))}>‹ Back</button>
-    <div className="hero"><div className="hero-top"><div><h1>{l.name}</h1><p>{[l.company, l.about, l.raising && `wants ${l.raising}`].filter(Boolean).join(' · ')}</p></div><span>{l.isClient ? 'Client' : 'Lead'} <Code c={l.code} /></span></div><div className="row">{state}<Pill tone="N">From {say('sources', l.source)}</Pill>{l.onPlatform && !l.isClient ? <Pill tone="P">On FundRaiseo</Pill> : null}{l.hotBy?.length ? <Pill tone="A">Hot · {l.hotBy.map((x) => x.name).join(', ')}</Pill> : null}{l.owner && l.ownerId !== me.id ? <Pill tone="N">With {l.owner}</Pill> : null}{data.mode !== 'look' ? <button type="button" className={'btn small ' + (l.isHot ? 'hot-on' : 'white')} disabled={send.busy} onClick={() => send.run(async () => { await ask(`/api/leads/${id}/hot`, { on: !l.isHot, note: l.hotNote ?? '' }); toast(l.isHot ? 'Removed from your Hot leads.' : 'Marked as Hot!'); changed(); })}><Icon n="flame" s={14} />{l.isHot ? 'Hot (mine)' : 'Mark hot'}</button> : null}{data.mode === 'admin' && l.hotBy?.length ? <Btn small kind="white" busy={send.busy} onClick={() => send.run(async () => { await ask(`/api/leads/${id}/hot`, { on: false, all: true }); toast('Cleared Hot flag for everyone.'); changed(); })}>Not hot anymore</Btn> : null}</div></div>
+    <div className="hero"><div className="hero-top"><div><h1>{l.name}</h1><p>{[l.company, l.about, l.raising && `wants ${l.raising}`].filter(Boolean).join(' · ')}</p></div><span>{l.isClient ? 'Client' : 'Lead'} <Code c={l.code} /></span></div><div className="row">{state}<Pill tone="N">From {say('sources', l.source)}</Pill>{l.onPlatform && !l.isClient ? <Pill tone="P">On FundRaiseo</Pill> : null}{l.hotBy?.length ? <Pill tone="A">Hot · {l.hotBy.map((x) => x.name).join(', ')}</Pill> : null}{l.owner && l.ownerId !== me.id ? <Pill tone="N">With {l.owner}</Pill> : null}{data.mode !== 'look' ? <HotBtn isHot={!!l.isHot} anyHot={!!l.hotBy?.length} admin={data.mode === 'admin'} busy={send.busy} onMark={() => send.run(async () => { await ask(`/api/leads/${id}/hot`, { on: true, note: l.hotNote ?? '' }); toast('Marked as Hot!'); changed(); })} onClear={() => send.run(async () => { await ask(`/api/leads/${id}/hot`, { on: false, all: data.mode === 'admin' }); toast('Not hot anymore.'); changed(); })} /> : null}</div></div>
     {l.backNote ? <div className="card act back-note"><Icon n="undo-2" s={24} c="gold" /><div className="grow"><p><b>Sent back by the Admin.</b> {l.backNote}</p>{data.checks ? <ul className="five">{data.checks.map((c) => <li key={c.id}><Icon n={c.ok ? 'circle-check' : 'circle-x'} s={18} c={c.ok ? 'green' : 'red'} /><span className="grow"><b>{c.name}</b> <small>{c.says}</small></span>{c.ok ? null : <Pill tone={c.id === 'papers' ? 'A' : 'R'}>{c.id === 'papers' ? 'Comment needed' : 'Required'}</Pill>}</li>)}</ul> : null}{data.mode === 'work' && data.checks && !data.checks.find((c) => c.id === 'papers')?.ok ? <Box label="Why is CIN, DPIIT, or GST missing? (required)" value={reDocNote} set={setReDocNote} maxLength={300} placeholder="e.g. Pre-seed, applying next month" /> : null}</div><Btn small kind="white" onClick={() => setBox('edit')}>Fix it</Btn>{data.mode === 'work' ? <Btn small busy={send.busy} off={!!data.checks && (data.checks.some((c) => c.id !== 'papers' && !c.ok) || (!data.checks.find((c) => c.id === 'papers')?.ok && reDocNote.trim().length < 3))} onClick={() => send.run(async () => { await ask(`/api/leads/${id}/send`, { docNote: reDocNote }); setReDocNote(''); toast(`${l.name} is with the Admin again.`); changed(); })}>Send to the Admin again</Btn> : null}</div> : null}<Bad e={send.bad} />
     {l.status === 'rejected' ? <Say tone="A" icon="ban">Resting in Rejected leads{l.rejectNote ? `: ${l.rejectNote}` : ''}. Only the Admin can bring them back.</Say> : null}
     {data.mode !== 'look' ? <div className="row doors">
@@ -167,11 +275,38 @@ export function AddLead({ me }: { me: Me }) {
 }
 
 export function MyClients() {
-  const { data, bad } = useData<{ list: { id: number; name: string; company: string; status: string; backNote: string; profile: number; onPlatform: boolean }[] }>('/api/leads/clients'); if (!data) return <Wait bad={bad} />;
-  const back = data.list.filter((c) => c.status === 'open'), rest = data.list.filter((c) => c.status !== 'open'), wait = rest.filter((c) => c.status === 'review');
-  return <><Head title="Onboarded clients" sub="The people I brought to FundRaiseo" /><div className="stats"><Stat k="My clients" n={rest.length - wait.length} tone="green" /><Stat k="Waiting for the Admin" n={wait.length} s={back.length ? `and ${back.length} sent back` : ''} /><Stat k="On the platform" n={rest.filter((c) => c.onPlatform).length} /></div>
+  const { data, bad } = useData<{ list: { id: number; name: string; company: string; status: string; backNote: string; profile: number; onPlatform: boolean }[] }>('/api/leads/clients');
+  const [filter, setFilter] = useState<'all' | 'client' | 'review' | 'platform'>('all'), [find, setFind] = useState('');
+  if (!data) return <Wait bad={bad} />;
+  const back = data.list.filter((c) => c.status === 'open'), rest = data.list.filter((c) => c.status !== 'open');
+  const onboarded = rest.filter((c) => c.status !== 'review'), wait = rest.filter((c) => c.status === 'review'), onPlat = rest.filter((c) => c.onPlatform);
+  const qLower = find.toLowerCase();
+  const base = filter === 'client' ? onboarded : filter === 'review' ? wait : filter === 'platform' ? onPlat : rest;
+  const shown = base.filter((c) => !find || `${c.name} ${c.company}`.toLowerCase().includes(qLower));
+  const toggle = (k: 'client' | 'review' | 'platform') => setFilter((prev) => (prev === k ? 'all' : k));
+  return <><Head title="Onboarded clients" sub="The people I brought to FundRaiseo" />
+    <div className="stats">
+      <div className={`card stat can green${filter === 'client' ? ' stat-on' : ''}`} role="button" tabIndex={0} onClick={() => toggle('client')} onKeyDown={(e) => { if (e.key === 'Enter') toggle('client'); }}><span className="k">My clients</span><b>{onboarded.length}</b></div>
+      <div className={`card stat can${filter === 'review' ? ' stat-on' : ''}`} role="button" tabIndex={0} onClick={() => toggle('review')} onKeyDown={(e) => { if (e.key === 'Enter') toggle('review'); }}><span className="k">Waiting for the Admin</span><b>{wait.length}</b>{back.length ? <small>and {back.length} sent back</small> : null}</div>
+      <div className={`card stat can purple${filter === 'platform' ? ' stat-on' : ''}`} role="button" tabIndex={0} onClick={() => toggle('platform')} onKeyDown={(e) => { if (e.key === 'Enter') toggle('platform'); }}><span className="k">On the platform</span><b>{onPlat.length}</b></div>
+    </div>
+    <div className="cl-bar">
+      <Tabs on={filter} set={(x) => setFilter(x as 'all' | 'client' | 'review' | 'platform')} list={[['all', `All ${rest.length}`], ['client', `My clients ${onboarded.length}`], ['review', `Waiting ${wait.length}`], ['platform', `On platform ${onPlat.length}`]]} />
+      <span className="srch cl-srch"><Icon n="search" s={14} /><input aria-label="Find a client" placeholder="Find a client..." value={find} onChange={(e) => setFind(e.target.value)} /></span>
+    </div>
     {back.map((c) => <div key={c.id} className="card act back-note"><Icon n="undo-2" s={24} c="gold" /><p><b>Sent back: {c.name}</b><br />{c.backNote}</p><Btn small onClick={() => go(`/lead/${c.id}`)}>Fix it</Btn></div>)}
-    {rest.length ? <div className="cards">{rest.map((c) => <a key={c.id} className="card client-card" href={`/lead/${c.id}`} onClick={(e) => { e.preventDefault(); go(`/lead/${c.id}`); }}><Who name={c.name} sub={c.company} /><Pill tone={c.status === 'review' ? 'A' : 'G'}>{c.status === 'review' ? 'Waiting for the Admin' : 'Onboarded'}</Pill><span className="k">Page ready: {c.profile}%</span><Bar n={c.profile} /></a>)}</div> : <Empty icon="star" title="Nobody yet">When a lead wants to join, they come here.</Empty>}
+    {shown.length ? <div className="cl-grid">{shown.map((c) => {
+      const waiting = c.status === 'review', tone = waiting ? 'amber' : 'green';
+      return <div key={c.id} className={`cl-card cl-${tone}`} role="button" tabIndex={0} onClick={() => go(`/lead/${c.id}`)} onKeyDown={(e) => { if (e.key === 'Enter') go(`/lead/${c.id}`); }}>
+        <div className="cl-top">
+          <div className="cl-who-row"><Face name={c.name} s={32} /><div className="cl-who"><b>{c.name}</b><small>{c.company || 'No company yet'}</small></div></div>
+          <span className={`cl-badge ${tone}`}>{waiting ? 'Waiting' : 'Onboarded'}</span>
+        </div>
+        <div className="cl-mid-row"><p className="cl-note">Page ready: <b>{c.profile}%</b></p>{c.onPlatform ? <Pill tone="P">On FundRaiseo</Pill> : null}</div>
+        <Bar n={c.profile} />
+        <div className="cl-foot"><span className="cl-meta">{waiting ? 'With Admin' : 'Active client'}</span><span className="cl-acts"><button type="button" className="cl-pill main" onClick={(e) => { e.stopPropagation(); go(`/lead/${c.id}`); }}>Open</button></span></div>
+      </div>;
+    })}</div> : <Empty icon="star" title="Nobody yet">When a lead wants to join, they come here.</Empty>}
     <p className="mut under-list"><Icon n="circle-check" s={16} c="green" />Once the Admin says yes, my job is done. I can still look.</p></>;
 }
 export const Bar = ({ n }: { n: number }) => <span className="bar"><i style={{ width: `${Math.min(100, Math.max(0, n))}%` }} /></span>;
